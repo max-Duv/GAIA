@@ -128,13 +128,15 @@ structured around three research thrusts:
   load and apply real-time mitigation.
 \end{itemize}
 
-Our experiments are conducted on an NVIDIA Jetson AGX Thor developer
-kit (Blackwell architecture, sm\_110, 130\,W TDP) using hardware
-power sensors (INA3221 via sysfs) and GPU telemetry (devfreq, thermal
-zones).  We evaluate attack impact across three victim workload
-types---synthetic matrix multiply, CNN training, and CNN inference---to
-characterize workload-dependent attack effectiveness, a phenomenon
-that emerges as the central finding of this work.
+Our primary experiments are conducted on an NVIDIA Jetson AGX Thor
+developer kit (Blackwell architecture, sm\_110, 130\,W TDP) using
+hardware power sensors (INA3221 via sysfs) and GPU telemetry
+(devfreq, thermal zones), with transfer validation on an NVIDIA
+H100~NVL (Hopper, sm\_90, 400\,W TDP) using pynvml telemetry.
+We evaluate attack impact across three victim workload
+types---synthetic matrix multiply, CNN training, and CNN
+inference---to characterize workload-dependent attack effectiveness,
+a phenomenon that emerges as the central finding of this work.
 
 Our contributions are:
 
@@ -143,8 +145,10 @@ Our contributions are:
   We design and evaluate six adversarial workload primitives that
   exploit GPU microarchitectural features (L2 cache hints, compute
   saturation, clock-domain interactions) to manipulate server power
-  draw, and demonstrate workload-dependent attack effectiveness
-  across three victim types.
+  draw, demonstrate workload-dependent attack effectiveness
+  across three victim types, and validate transfer to an NVIDIA
+  H100~NVL where the attack achieves up to $2.61\times$ power
+  elevation.
 
 \item \textbf{Honest detection evaluation with failure analysis.}
   We evaluate threshold and ML-based detectors and report per-condition
@@ -732,6 +736,65 @@ would miss attacks on high-power workloads; multi-feature detection
 (Section~\ref{sec:detect-ml}) captures both cases.
 
 
+\subsection{H100 Discrete GPU Validation}
+\label{sec:eval-h100}
+
+To validate that the attack primitives transfer beyond the Jetson
+testbed, we reproduce the core experiment on an NVIDIA H100~NVL
+(Hopper, sm\_90, 94\,GB HBM3, 400\,W TDP) in GMU's C5I Hyperion
+cluster.  Four attack conditions run against a $4096^2$ matrix-multiply
+victim for 5~trials of 15\,s each (14{,}306 total samples);
+telemetry is collected via pynvml at $\sim$20\,Hz.
+
+Table~\ref{tab:h100} summarizes the results.  Every attack
+condition elevates power well beyond the 147\,W baseline.
+Cache-eviction produces the largest effect at 384\,W
+($2.61\times$ baseline, $+$237\,W), followed by occupancy stress
+at 320\,W ($2.17\times$), oversubscription at 278\,W
+($1.89\times$), and compute-only at 265\,W ($1.80\times$).
+All conditions degrade victim latency by 79--85\%.
+
+\begin{table}[t]
+\centering\small
+\caption{H100~NVL attack transfer (5 trials, 15\,s/phase, 14{,}306
+  samples).  Power elevation exceeds the Jetson results ($1.83\times$
+  peak), confirming that CUDA attack primitives transfer to
+  production data-center hardware.}
+\label{tab:h100}
+\begin{tabular}{lrrr}
+\toprule
+Condition & Power (W) & Elevation & Latency \\
+\midrule
+Baseline       & $147.1 \pm 10.3$ & ---           & $3.37 \pm 1.48$\,ms \\
+Cache-only     & $384.2 \pm\phantom{0}9.9$ & $2.61\times$ & $6.24 \pm 0.87$\,ms \\
+Compute-only   & $265.3 \pm\phantom{0}8.0$ & $1.80\times$ & $6.05 \pm 0.65$\,ms \\
+Oversubscribe  & $278.3 \pm 16.0$ & $1.89\times$ & $6.09 \pm 0.17$\,ms \\
+Occupancy      & $319.5 \pm\phantom{0}7.6$ & $2.17\times$ & $6.08 \pm 0.69$\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The H100 cache-eviction attack is \emph{more} effective than on the
+Jetson ($2.61\times$ vs.\ $1.83\times$), likely because the H100's
+50\,MB L2 cache and higher memory bandwidth amplify the power draw
+from cache-thrashing workloads.  At datacenter scale, the
+$+$237\,W per-GPU delta implies a single 8-GPU DGX~H100 node would
+sustain $\sim$1.9\,kW of adversarial load---well above the
+7--40\% provisioning margins measured by Fan et
+al.~\cite{fan2007}.
+
+We also validate the ML detector on the H100 data.  An 8-feature
+Random Forest classifier trained with leave-one-trial-out
+cross-validation achieves 100\% accuracy (ROC-AUC\,=\,1.0,
+precision\,=\,1.0, recall\,=\,1.0) with zero false positives or
+negatives across all 14{,}306 samples.  Feature importance is
+dominated by power (42\%) and GPU utilization (36\%), with
+temperature (17\%) as a secondary signal.  The perfect separation
+reflects the large power gap between baseline (147\,W) and attack
+(265--384\,W) on the H100, compared to the tighter margin on the
+Jetson (47--86\,W) where the classifier achieves 96.9\%.
+
+
 % ===================================================================
 \section{Detection Mechanisms}
 \label{sec:detection}
@@ -1147,23 +1210,26 @@ requiring process identification.
 \textbf{Platform and scale.}
 The attack primitives use only standard CUDA (PTX cache hints, INT32
 ALU saturation, shared-memory occupancy pressure), compiling unchanged
-for any \texttt{sm\_XX} target.  Discrete GPUs have
-$3\text{--}8\times$ higher TDP (A100: 400\,W, H100: 700\,W,
-B200: 1000\,W); our $1.83\times$ power factor at H100 scale would
-produce $\sim$280\,W per GPU---a single DGX H100 node would see
-$\sim$2.2\,kW of adversarial load, exceeding the 7--40\%
+for any \texttt{sm\_XX} target.  Our H100~NVL validation
+(Section~\ref{sec:eval-h100}) confirms this: the cache-eviction
+attack achieves $2.61\times$ power elevation on the H100
+($+$237\,W per GPU), \emph{exceeding} the Jetson's $1.83\times$.
+A single 8-GPU DGX~H100 node under this attack would sustain
+$\sim$1.9\,kW of adversarial load, exceeding the 7--40\%
 provisioning margins of Fan et al.~\cite{fan2007}.
 MIG~\cite{nvidia_mig2024} reduces cache contention but not
 power-domain manipulation---all instances share a physical delivery
 network~\cite{zhang2023tunnels,miao2024,gu2026}.
 
 \textbf{Detection.}
-The 8-feature classifier (FPR 11.1\%) could improve with
-instruction-mix features; hardware counter profiling
-(Appendix~\ref{app:hw_counters}) confirms attack primitives
-exhibit a ``busy but unproductive'' SM signature distinguishable
-from legitimate workloads.  DCGM~\cite{dcgm2026} exposes richer
-counters on discrete platforms.
+The 8-feature classifier achieves 96.9\% accuracy on the Jetson
+(FPR 11.1\%) and 100\% on the H100 (Section~\ref{sec:eval-h100}),
+where the larger power gap makes classification easier.
+Instruction-mix features could further improve Jetson performance;
+hardware counter profiling (Appendix~\ref{app:hw_counters})
+confirms attack primitives exhibit a ``busy but unproductive'' SM
+signature.  DCGM~\cite{dcgm2026} exposes richer counters on
+discrete platforms.
 
 \textbf{Adaptive attackers.}
 Sub-threshold modulation ($<\theta{=}60$\,W) forces the attacker to
@@ -1257,20 +1323,21 @@ co-located workloads rather than extracting secrets.
 % ===================================================================
 
 Project GAIA demonstrates that user-level CUDA kernels elevate GPU
-power by $1.83\times$ baseline (81.1\% TDP), with workload-dependent
-impact ($+$92\% to $+$4\% latency); on LLMs, training latency
-rises 85\% while power \emph{decreases} due to DVFS contention.
-An 8-feature classifier detects attacks at 96.9\% accuracy
-(ROC-AUC\,=\,0.9816) and hardware counter profiling confirms a
-``busy but unproductive'' SM signature distinguishing attacks from
-legitimate workloads.  Software clock capping cannot neutralize the
-attack ($+$16--43\,W at every budget); workload-aware termination
+power by $1.83\times$ baseline on a Jetson AGX Thor testbed and
+up to $2.61\times$ on an H100~NVL ($+$237\,W per GPU), with
+workload-dependent victim impact ($+$92\% to $+$4\% latency);
+on LLMs, training latency rises 85\% while power
+\emph{decreases} due to DVFS contention.
+An 8-feature classifier detects attacks at 96.9\% accuracy on the
+Jetson (ROC-AUC\,=\,0.9816) and 100\% on the H100.
+Software clock capping cannot neutralize the attack
+($+$16--43\,W at every budget); workload-aware termination
 achieves 41--43\% power recovery with 100\% attribution accuracy,
 and a proactive filler defense reduces attack amplitude by 37\%.
-Future work will extend to discrete multi-GPU hardware with
-DCGM~\cite{dcgm2026} telemetry and MIG~\cite{nvidia_mig2024}
-isolation testing, integrating with the grid-level impact modeling
-of concurrent work~\cite{ji2026,soltan2018}.
+Future work will extend to MIG~\cite{nvidia_mig2024} isolation
+testing, multi-GPU NVLink configurations, and integration with
+the grid-level impact modeling of concurrent
+work~\cite{ji2026,soltan2018}.
 
 % ===================================================================
 \section*{Acknowledgments}
