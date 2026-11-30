@@ -226,6 +226,17 @@ def detect_gpu_arch():
 def compile_attack_kernel(arch=None):
     src = os.path.join(T1_DIR, "gpu_power_poc_v3.cu")
     out = os.path.join(SCRIPT_DIR, "gpu_power_poc_h100" + _EXE)
+    fallback = os.path.join(T1_DIR, "gpu_power_poc_v3" + _EXE)
+
+    if os.path.exists(out):
+        print(f"[compile] Pre-built binary found: {out}")
+        return out
+    if os.path.exists(fallback):
+        import shutil
+        shutil.copy2(fallback, out)
+        print(f"[compile] Copied pre-built binary from {fallback}")
+        return out
+
     if not os.path.exists(src):
         raise FileNotFoundError(f"Attack kernel source not found: {src}")
 
@@ -244,6 +255,11 @@ def compile_attack_kernel(arch=None):
 def compile_victim_kernel(arch=None):
     src = os.path.join(T1_DIR, "gpu_victim_kernel.cu")
     out = os.path.join(SCRIPT_DIR, "gpu_victim_h100" + _EXE)
+
+    if os.path.exists(out):
+        print(f"[compile] Pre-built victim binary found: {out}")
+        return out
+
     if not os.path.exists(src):
         return None
 
