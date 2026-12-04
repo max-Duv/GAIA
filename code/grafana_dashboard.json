@@ -262,7 +262,7 @@
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },
-          "unit": "hertz"
+          "unit": "percent"
         }
       },
       "targets": [
@@ -274,6 +274,7 @@
       ]
     }
   ],
+
   "refresh": "1s",
   "schemaVersion": 39,
   "tags": ["gaia", "gpu", "power", "security"],

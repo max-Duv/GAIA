@@ -813,7 +813,8 @@ yield eight statistical features classified by a power-level threshold
 detector and a logistic regression classifier (LOTO-CV).  Anomaly
 detection triggers either devfreq clock capping (Strategy~A) or
 adversarial process termination (Strategy~B).  A Prometheus/Grafana
-exporter provides real-time monitoring.}
+exporter provides real-time monitoring
+(Figure~\ref{fig:grafana}, Appendix~\ref{app:prometheus}).}
 \label{fig:sysarch}
 \end{figure*}
 
@@ -976,40 +977,28 @@ initial triage.
 \label{sec:detect-limits}
 
 \textbf{Feature evaluation.}
-The expanded eight features capture workload characteristics beyond
-the power envelope: GPU utilization rises from 24\% (victim alone) to
-98\% under attack, while the legitimate high-power workload reaches
-only 61\%.  Hardware performance counter profiling via Nsight Systems
-(Appendix~\ref{app:hw_counters}) confirms that attack primitives
-saturate SM scheduling slots ($>$91\% SMs Active) but sustain only
-27--46\% SM Issue throughput, versus 72\% for legitimate workloads---a
-``busy but unproductive'' signature that could further improve
-discrimination in a production deployment.
+The eight features capture workload characteristics beyond
+the power envelope (e.g., GPU utilization: 24\% baseline vs.\ 98\%
+attack vs.\ 61\% legitimate).  Hardware counter profiling
+(Appendix~\ref{app:hw_counters}) reveals a ``busy but unproductive''
+attack signature: $>$91\% SMs Active but only 27--46\% SM Issue
+throughput vs.\ 72\% for legitimate workloads.
+Integrating SM Issue and Warps in Flight as features 9--10
+raises accuracy to 98.0\% (ROC-AUC\,=\,0.9939, FPR\,=\,7.8\%),
+a 30\% FPR reduction (Table~\ref{tab:feature_ablation}).
 
 \textbf{Spectral analysis and frequency-mechanism scoping.}
-The pulsed attack configures duty-cycle modulation at 10\,kHz,
-a frequency chosen to target potential switching-regulator resonance
-in GPU power delivery networks.  However, the INA3221 sensor's
-$\sim$32\,Hz sysfs polling rate (Nyquist limit $\sim$16\,Hz) cannot
-resolve the configured 10\,kHz electrical oscillation.  At the
-observable rate, attack phases exhibit 13--18\,dB spectral power
-versus 12.5\,dB baseline, confirming that macro-level power cycling
-is detectable even at low sampling rates.  Verifying whether the
-configured modulation frequency couples with PDN switching-regulator
-resonances requires higher-rate instrumentation (oscilloscope with
-current probe at $\geq$100\,kHz); we scope this as future work on
-discrete GPU platforms with accessible power delivery stages.
-FFT-based spectral features computed over the 32\,Hz telemetry
-stream provide additional discriminative power for the detection
-pipeline (Section~\ref{sec:detect-ml}), even though they capture
-the attack's envelope modulation rather than its electrical
-switching frequency.
-Synchrophasor measurements of voltage--current phase
-relationships, used in grid-level power quality monitoring to
-detect subsynchronous resonance, require external instrumentation
-(PMU or precision current/voltage probes) beyond the INA3221's
-scalar power readings; we defer phasor-domain analysis to future
-work with instrumented discrete GPU power stages.
+The pulsed attack configures 10\,kHz duty-cycle modulation targeting
+PDN switching-regulator resonance, but the INA3221's $\sim$32\,Hz
+polling (Nyquist $\sim$16\,Hz) cannot resolve the electrical
+oscillation.  At the observable rate, attack phases exhibit
+13--18\,dB spectral power versus 12.5\,dB baseline, confirming
+macro-level power cycling is detectable at low sampling rates.
+Verifying PDN resonance coupling requires $\geq$100\,kHz
+instrumentation; we scope this as future work on discrete GPUs.
+FFT-based spectral features over 32\,Hz telemetry still provide
+discriminative power for detection (Section~\ref{sec:detect-ml}),
+capturing envelope modulation rather than switching frequency.
 
 
 % ===================================================================
@@ -1184,22 +1173,14 @@ Figure~\ref{fig:attribution}
 \subsection{Proactive Defense: Filler Kernels}
 \label{sec:mit-filler}
 
-Reactive mitigations engage after detection; we also evaluate a
-\emph{proactive} defense: a benign filler kernel occupying idle SMs
-to raise the power floor and dampen the attacker's marginal amplitude.
-The filler launches INT32 thread blocks at 25\% or 50\% SM occupancy
-(50\% duty cycle), tested across 5~trials and six conditions
-(Table~\ref{tab:filler_defense},
-Appendix~\ref{app:filler_defense}).
-Without filler, the attacker adds $+$44.4\,W (43.3$\to$87.8\,W).
-A 25\% filler reduces this to $+$27.9\,W (37\% reduction,
-$p{=}0.004$, Mann--Whitney~$U$); 50\% yields $+$30.0\,W (32\%).
-The 25\% filler is more effective because it preempts the lower
-portion of the attacker's power swing (baseline rises to 54.9\,W).
-Latency overhead is negligible ($+$0.01\,ms).
-The filler-only power cost (11.6--16.7\,W) is an ``insurance
-premium'' that complements the reactive pipeline without
-requiring process identification.
+We also evaluate a \emph{proactive} defense: a benign filler kernel
+occupying idle SMs to raise the power floor
+(Table~\ref{tab:filler_defense}, Appendix~\ref{app:filler_defense}).
+Without filler, the attacker adds $+$44.4\,W.  A 25\% filler reduces
+this to $+$27.9\,W (37\% reduction, $p{=}0.004$); 50\% yields
+$+$30.0\,W (32\%).  Latency overhead is negligible ($+$0.01\,ms);
+the filler power cost (11.6--16.7\,W) is an ``insurance premium''
+that complements the reactive pipeline.
 
 
 % ===================================================================
@@ -1208,54 +1189,32 @@ requiring process identification.
 % ===================================================================
 
 \textbf{Platform and scale.}
-The attack primitives use only standard CUDA (PTX cache hints, INT32
-ALU saturation, shared-memory occupancy pressure), compiling unchanged
-for any \texttt{sm\_XX} target.  Our H100~NVL validation
-(Section~\ref{sec:eval-h100}) confirms this: the cache-eviction
-attack achieves $2.61\times$ power elevation on the H100
-($+$237\,W per GPU), \emph{exceeding} the Jetson's $1.83\times$.
-A single 8-GPU DGX~H100 node under this attack would sustain
-$\sim$1.9\,kW of adversarial load, exceeding the 7--40\%
-provisioning margins of Fan et al.~\cite{fan2007}.
-MIG~\cite{nvidia_mig2024} reduces cache contention but not
-power-domain manipulation---all instances share a physical delivery
-network~\cite{zhang2023tunnels,miao2024,gu2026}.
+The attack primitives use standard CUDA, compiling unchanged
+for any \texttt{sm\_XX} target; H100~NVL validation
+(Section~\ref{sec:eval-h100}) shows $2.61\times$ power
+elevation ($+$237\,W), \emph{exceeding} the Jetson's $1.83\times$.
+An 8-GPU DGX~H100 would sustain $\sim$1.9\,kW of adversarial load.
+MIG~\cite{nvidia_mig2024} does not mitigate power-domain
+manipulation~\cite{zhang2023tunnels,miao2024,gu2026}.
 
 \textbf{Detection.}
 The 8-feature classifier achieves 96.9\% accuracy on the Jetson
-(FPR 11.1\%) and 100\% on the H100 (Section~\ref{sec:eval-h100}),
-where the larger power gap makes classification easier.
-Instruction-mix features could further improve Jetson performance;
-hardware counter profiling (Appendix~\ref{app:hw_counters})
-confirms attack primitives exhibit a ``busy but unproductive'' SM
-signature.  DCGM~\cite{dcgm2026} exposes richer counters on
-discrete platforms.
+(FPR 11.1\%) and 100\% on the H100 (Section~\ref{sec:eval-h100});
+adding hardware-counter features raises accuracy to 98.0\% with FPR
+7.8\% (Table~\ref{tab:feature_ablation}).  Kalman-filter scoring is
+deferred to future work for non-stationary baselines.
 
 \textbf{Adaptive attackers.}
-Sub-threshold modulation ($<\theta{=}60$\,W) forces the attacker to
-sacrifice potency: victim degradation drops from $+$92\% to
-$<$15\% (Section~\ref{sec:oversubscription}), reducing the attack
-to a nuisance.  Mimicry is defeated by the multi-feature classifier
-(0\% FPR on the $4096^2$ matmul hard negative): the feature vector
-captures microarchitectural behavior adversarial kernels cannot
-replicate while maintaining power elevation.
+Sub-threshold modulation ($<\theta{=}60$\,W) drops victim
+degradation from $+$92\% to $<$15\%, reducing the attack to a
+nuisance.  Mimicry is defeated by the multi-feature classifier
+(0\% FPR on the matmul hard negative).
 
-\textbf{Monitoring.}
-A Prometheus exporter re-publishes sysfs telemetry as time-series
-metrics (Appendix~\ref{app:prometheus}).
-The pipeline consumes a $(power, clock, temp, util)$ tuple
-regardless of whether the backend is INA3221 sysfs, pynvml, or
-DCGM~\cite{dcgm2026}---portable across Jetson, workstation, and
-data-center deployments without code changes.
-
-\textbf{Implications for operators.}
-(1)~Power monitoring alone is insufficient without process attribution.
-(2)~Software power caps do not neutralize the attack ($+$16--43\,W at
-every budget).
-(3)~Mitigation must be workload-aware: blanket capping degrades
-compute-bound victims.
-(4)~Even under MIG, shared power delivery means power monitoring
-should be a first-class GPU security component.
+\textbf{Implications.}
+Power monitoring requires process attribution; software power
+caps alone do not neutralize the attack; mitigation must be
+workload-aware; and shared power delivery makes per-GPU power
+monitoring a first-class security component.
 
 
 % ===================================================================
@@ -1264,32 +1223,25 @@ should be a first-class GPU security component.
 % ===================================================================
 
 \textbf{Data center power provisioning and attacks.}
-Fan et al.~\cite{fan2007} established that data center power
-provisioning leaves 7--40\% headroom exploitable by oversubscription.
-Islam et al.~\cite{islam2017,islam2018} showed co-located VMs can
-manipulate server power and exploit voltage side channels.
+Fan et al.~\cite{fan2007} showed 7--40\% power headroom is
+exploitable; Islam et al.~\cite{islam2017,islam2018} demonstrated
+VM-level power manipulation and voltage side channels;
 Xu et al.~\cite{xu2014} characterized power attacks as availability
-threats.  Hou et al.~\cite{hou2019,hou2022} demonstrated
-traffic-flood power emergencies and proposed IPAD fine-grained
-capping.  At the grid level, Soltan et al.~\cite{soltan2018}
-(BlackIoT) and Dabrowski et al.~\cite{dabrowski2017} (Grid Shock)
-showed that botnets of high-wattage devices can destabilize power
-grids through coordinated load manipulation---an attack model our
-work extends from IoT devices to GPU hardware.
+threats; Hou et al.~\cite{hou2019,hou2022} proposed IPAD
+fine-grained capping.  At the grid level,
+BlackIoT~\cite{soltan2018} and Grid Shock~\cite{dabrowski2017}
+showed botnets of high-wattage devices destabilize power grids---we
+extend this model from IoT to GPU hardware.
 
 \textbf{GPU security.}
-Yandrofski et al.~\cite{yandrofski2022} showed adversarial CUDA
-kernels disrupt real-time guarantees; Wang et al.~\cite{wang2025}
-demonstrated cache-eviction hint security implications.
-Naghibijouybari et
-al.~\cite{naghibijouybari2017,naghibijouybari2018,naghibijouybari2019}
-constructed GPU side/covert channels; Dutta et
-al.~\cite{dutta2023} extended these over NVLink; and under MIG,
-Zhang et al.~\cite{zhang2023tunnels}, Miao et
-al.~\cite{miao2024}, and Gu et al.~\cite{gu2026} showed that
-MIG does not eliminate cross-tenant leakage in cache, TLB, and
-DRAM domains---none addresses the \emph{power domain}, which
-shares a physical delivery network regardless of partitioning.
+Adversarial CUDA kernels disrupt real-time
+guarantees~\cite{yandrofski2022} and cache
+behavior~\cite{wang2025}.  GPU side/covert
+channels~\cite{naghibijouybari2017,naghibijouybari2018,naghibijouybari2019,dutta2023}
+extend over NVLink; under MIG, cross-tenant leakage persists
+in cache, TLB, and DRAM~\cite{zhang2023tunnels,miao2024,gu2026}---none
+addresses the \emph{power domain}, which shares a physical delivery
+network regardless of partitioning.
 
 \textbf{GPU power-domain attacks (concurrent work).}
 Ji et al.~\cite{ji2026} (Bit2Watt) showed GPU workload modulation
@@ -1298,23 +1250,17 @@ the downstream grid risk; ours characterizes the upstream per-server
 attack surface, detection, and mitigation.
 
 \textbf{AI power and hardware security.}
-Recent work highlights the growing power challenge:
-synchronized training causes grid-level swings~\cite{choukse2025},
-LLM serving exhibits bursty power phases~\cite{patel2024}, and
-GPU power modeling~\cite{hong2010,leng2013,wattgpu2025} establishes
-the microarchitectural--power relationship our attacks exploit.
-Broader hardware security work includes trustworthy ML
-surveys~\cite{islam2024}, adversarial resource
-provisioning~\cite{nazari2023}, and bit-flip
-attacks~\cite{rakin2019}; none addresses power-domain attacks.
+Synchronized training causes grid-level swings~\cite{choukse2025},
+LLM serving shows bursty power~\cite{patel2024}, and GPU power
+models~\cite{hong2010,leng2013,wattgpu2025} underpin our attacks.
+Broader hardware security~\cite{islam2024,nazari2023,rakin2019}
+does not address power-domain attacks.
 
-\textbf{Voltage/frequency fault injection and power side channels.}
+\textbf{Voltage/frequency fault injection.}
 CLKSCREW~\cite{tang2017}, Plundervolt~\cite{murdock2020},
 VoltJockey~\cite{qiu2019}, and PLATYPUS~\cite{lipp2021} exploit
-DVFS or power interfaces for \emph{confidentiality} attacks.
-Our work extends the DVFS exploitation pattern to GPU
-\emph{availability}: adversarial power \emph{injection} degrades
-co-located workloads rather than extracting secrets.
+DVFS for \emph{confidentiality}; we extend to GPU
+\emph{availability} via adversarial power injection.
 
 
 % ===================================================================
@@ -1322,22 +1268,12 @@ co-located workloads rather than extracting secrets.
 \label{sec:conclusion}
 % ===================================================================
 
-Project GAIA demonstrates that user-level CUDA kernels elevate GPU
-power by $1.83\times$ baseline on a Jetson AGX Thor testbed and
-up to $2.61\times$ on an H100~NVL ($+$237\,W per GPU), with
-workload-dependent victim impact ($+$92\% to $+$4\% latency);
-on LLMs, training latency rises 85\% while power
-\emph{decreases} due to DVFS contention.
-An 8-feature classifier detects attacks at 96.9\% accuracy on the
-Jetson (ROC-AUC\,=\,0.9816) and 100\% on the H100.
-Software clock capping cannot neutralize the attack
-($+$16--43\,W at every budget); workload-aware termination
-achieves 41--43\% power recovery with 100\% attribution accuracy,
-and a proactive filler defense reduces attack amplitude by 37\%.
-Future work will extend to MIG~\cite{nvidia_mig2024} isolation
-testing, multi-GPU NVLink configurations, and integration with
-the grid-level impact modeling of concurrent
-work~\cite{ji2026,soltan2018}.
+User-level CUDA kernels elevate GPU power by $1.83\times$ on a Jetson
+AGX Thor and $2.61\times$ on an H100~NVL, with victim latency impact
+up to $+$92\%.  A 10-feature classifier (8~telemetry + 2~hardware
+counters) detects attacks at 98.0\% accuracy (FPR 7.8\%);
+workload-aware termination achieves 41--43\% power recovery with 100\%
+attribution; proactive filler defense reduces attack amplitude by 37\%.
 
 % ===================================================================
 \section*{Acknowledgments}
@@ -1531,15 +1467,42 @@ occupancy flooding (34\%) and pulsed attacks (38\%) cycle
 warps on and off.  These counter-level features are
 complementary to the sysfs-level power and utilization
 features used by the classifier
-(Section~\ref{sec:detect-ml}) and would enable a
-production deployment to distinguish ``power-expensive''
-from ``power-adversarial'' workloads with higher
-confidence than power-level features alone.
+(Section~\ref{sec:detect-ml}).
 
-\section{Prometheus Exporter Verification}
+\textbf{Feature ablation.}
+Table~\ref{tab:feature_ablation} reports classifier performance
+under LOTO-CV as the feature set grows from power-only (2~features)
+through the full telemetry set (8~features) to the
+hardware-counter-augmented set (10~features, adding SM Issue and
+Warps in Flight per phase).  Each expansion yields monotonic
+improvement: accuracy rises from 88.5\% to 98.0\%,
+ROC-AUC from 0.84 to 0.99, and aggregate FPR drops from
+44.4\% to 7.8\%.  The largest single gain comes at the
+4$\to$8 transition, where utilization, clock, and temperature
+features eliminate false positives on legitimate high-power
+workloads entirely (100\%$\to$0\% Legit FPR).
+
+\input{figures/tab_feature_ablation}
+
+\section{Prometheus Exporter and Real-Time Dashboard}
 \label{app:prometheus}
 
 \input{figures/fig_prometheus_metrics}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.95\textwidth]{figures/fig_grafana_dashboard.png}
+\caption{GAIA real-time monitoring dashboard (Grafana) during a
+  5-trial closed-loop mitigation experiment.  Nine panels display
+  module-rail power with 60\,W/100\,W thresholds, GPU clock frequency,
+  current slew rate $|dI/dt|$, anomaly detection status,
+  GPU temperature, per-channel current, GPU utilization,
+  detector mean power, and memory utilization.
+  The repeating attack--detect--mitigate pattern is visible across
+  all telemetry channels, confirming end-to-end pipeline operation
+  from sensor sampling through Prometheus export to operator display.}
+\label{fig:grafana}
+\end{figure*}
 
 \section{Open Science}
 \label{app:openscience}
