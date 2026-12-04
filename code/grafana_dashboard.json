@@ -88,7 +88,7 @@
       },
       "targets": [
         {
-          "expr": "gaia_gpu_clock_hz",
+          "expr": "gaia_gpu_clock_mhz * 1000000",
           "legendFormat": "GPU Clock",
           "refId": "A"
         }
@@ -115,8 +115,8 @@
       },
       "targets": [
         {
-          "expr": "gaia_gpu_current_slew_rate",
-          "legendFormat": "|dI/dt|",
+          "expr": "deriv(gaia_gpu_power_watts[30s]) / gaia_gpu_voltage_volts",
+          "legendFormat": "|dI/dt| (est.)",
           "refId": "A"
         }
       ]
@@ -200,8 +200,8 @@
       },
       "targets": [
         {
-          "expr": "gaia_gpu_current_amps",
-          "legendFormat": "{{channel}}",
+          "expr": "gaia_gpu_power_watts / gaia_gpu_voltage_volts",
+          "legendFormat": "Module Current",
           "refId": "A"
         }
       ]
@@ -229,14 +229,14 @@
       },
       "targets": [
         {
-          "expr": "gaia_gpu_utilization_ratio",
+          "expr": "gaia_gpu_utilization_percent / 100",
           "legendFormat": "GPU Util",
           "refId": "A"
         }
       ]
     },
     {
-      "title": "Telemetry Samples Collected",
+      "title": "Detector Mean Power",
       "type": "stat",
       "gridPos": { "h": 4, "w": 6, "x": 12, "y": 20 },
       "datasource": "${DS_PROMETHEUS}",
@@ -248,14 +248,14 @@
       },
       "targets": [
         {
-          "expr": "gaia_telemetry_samples_total",
-          "legendFormat": "Samples",
+          "expr": "gaia_mean_power_watts",
+          "legendFormat": "Mean Power",
           "refId": "A"
         }
       ]
     },
     {
-      "title": "Sample Rate",
+      "title": "Memory Utilization",
       "type": "stat",
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 20 },
       "datasource": "${DS_PROMETHEUS}",
@@ -267,8 +267,8 @@
       },
       "targets": [
         {
-          "expr": "rate(gaia_telemetry_samples_total[1m])",
-          "legendFormat": "Hz",
+          "expr": "gaia_gpu_memory_utilization_percent",
+          "legendFormat": "Mem Util %",
           "refId": "A"
         }
       ]
